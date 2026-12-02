@@ -59,7 +59,7 @@ To make a local ZIP:
 npm run package
 ```
 
-The package is written to `releases\stream-companion-0.9.0.zip`. Extract it to a permanent folder before using Load unpacked. The ZIP contains the built extension, not your settings or key. Move the unpacked directory only after removing/reloading its Chrome registration.
+The package is written to `releases\stream-companion-<version>.zip`. Extract it to a permanent folder before using Load unpacked. The ZIP contains the built extension, not your settings or key. Move the unpacked directory only after removing/reloading its Chrome registration.
 
 For the installed unpacked copy, reload Stream Companion at `chrome://extensions`, confirm access to the IMDb dataset host if Chrome requests it, then refresh the streaming page. Your saved key, marks, corrections and usage accounting remain. See [privacy](docs/privacy.md) for what is read and shared.
 

@@ -107,6 +107,29 @@ describe('platform authorisation in the service worker', () => {
     expect(() => authoriseRequest(contentSender('blob:' + HOTSTAR_ORIGIN + '/fixture'), 'ext', request({ type: 'GET_PUBLIC_STATUS' }))).toThrow(/Message sender/);
   });
 
+  it('uses the current Hotstar tab route after in-page navigation', () => {
+    const playbackUrl = HOTSTAR_ORIGIN + '/in/watch/' + titleId;
+    const lookup = request({ type: 'LOOKUP', observation });
+    const tab = { id: 1, incognito: false, url: hotstarUrl } as chrome.tabs.Tab;
+    expect(authoriseRequest(contentSender(playbackUrl, { tab }), 'ext', lookup)).toEqual({ role: 'content', platformId: 'hotstar' });
+    expect(() => authoriseRequest(contentSender(hotstarUrl, { tab: { ...tab, url: playbackUrl } }), 'ext', lookup)).toThrow(/Message sender/);
+  });
+
+  it('requires the current tab to agree with the active sender origin', () => {
+    const lookup = request({ type: 'LOOKUP', observation });
+    const tab = { id: 1, incognito: false, url: hotstarUrl } as chrome.tabs.Tab;
+    expect(() => authoriseRequest(contentSender(hotstarUrl, { tab: { ...tab, url: netflixUrl } }), 'ext', lookup)).toThrow(/Message sender/);
+    expect(() => authoriseRequest(contentSender(hotstarUrl, { tab, documentLifecycle: 'prerender' }), 'ext', lookup)).toThrow(/Message sender/);
+  });
+
+  it('binds Hotstar title credits to the current tab route', () => {
+    const lookup = request({ type: 'LOOKUP', observation: { ...observation, credits } });
+    const tab = { id: 1, incognito: false, url: hotstarUrl } as chrome.tabs.Tab;
+    const detailUrl = HOTSTAR_ORIGIN + pagePath;
+    expect(authoriseRequest(contentSender(hotstarUrl, { tab: { ...tab, url: detailUrl } }), 'ext', lookup).role).toBe('content');
+    expect(() => authoriseRequest(contentSender(detailUrl, { tab }), 'ext', lookup)).toThrow(/Invalid title credits/);
+  });
+
   it.each([
     { pagePath: pagePath + '?profile=fixture' },
     { pagePath: HOTSTAR_ORIGIN + pagePath },

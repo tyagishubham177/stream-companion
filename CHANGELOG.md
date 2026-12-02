@@ -2,6 +2,10 @@
 
 Versions below are matched to their extension manifests. Historical tags preserve those snapshots.
 
+## 0.9.1 — Hotstar ratings after playback
+
+- Restore rating lookups when JioHotstar returns from playback to Home without reloading the tab.
+
 ## 0.9.0 — Faster IMDb ratings
 
 - Read visible saved matches and IMDb scores together from local storage before queuing new lookups. Count fresh cache hits and stale scores separately.

@@ -476,3 +476,27 @@ test('Hotstar loads on direct Home and studio URLs and restarts after SPA naviga
   await expect(badge(target)).toHaveText('☆ IMDb 8.4');
   await page.close();
 });
+
+test('Hotstar ratings start when returning from a directly loaded episode to a Home overlay', async () => {
+  const page = await context.newPage();
+  await page.goto(`${hotstar}${episodePath}`);
+  const worker = context.serviceWorkers().find(worker => worker.url() === `${base}/background.js`) ??
+    await context.waitForEvent('serviceworker', { predicate: worker => worker.url() === `${base}/background.js` });
+  await expect.poll(() => worker.evaluate(async url => {
+    const [tab] = await chrome.tabs.query({ url });
+    if (tab?.id === undefined) return null;
+    try {
+      return await chrome.tabs.sendMessage(tab.id, { type: 'SC_GET_PAGE_STATS' });
+    } catch {
+      return null; // Chrome may still be injecting the content script.
+    }
+  }, page.url())).toMatchObject({ supported: false });
+  await expect(badge(page)).toHaveCount(0);
+
+  await page.evaluate(() => history.pushState({}, '', '/in/home?episodeNumber=2&seasonId=9102&ulp_id=9102#details-overlay'));
+  await expect(badge(page.locator('#progress'))).toHaveAttribute('aria-label', /IMDb rating.*8\.2 out of 10/);
+
+  await page.evaluate(() => history.back());
+  await expect(badge(page)).toHaveCount(0);
+  await page.close();
+});

@@ -125,7 +125,9 @@ export function validateRequest(raw: unknown): Request {
 }
 
 export type SenderRole = 'content' | 'popup' | 'options' | 'correction' | 'titles';
-type AuthorisedRequest = { role: 'content'; platformId: ContentPlatform } | { role: Exclude<SenderRole, 'content'> };
+type ExtensionPageSender = { role: Exclude<SenderRole, 'content'> };
+type ContentSender = { role: 'content'; platformId: ContentPlatform };
+type AuthorisedRequest = ContentSender | ExtensionPageSender;
 
 function contentPlatform(url: URL): ContentPlatform | undefined {
   return url.protocol !== 'https:' || url.username || url.password ? undefined : platformIdForOrigin(url.origin);
@@ -133,28 +135,39 @@ function contentPlatform(url: URL): ContentPlatform | undefined {
 
 const browseSurfaces = { netflix: netflixBrowseSurface, hotstar: hotstarBrowseSurface, 'apple-tv': appleBrowseSurface };
 
-export function authoriseSender(sender: chrome.runtime.MessageSender, extensionId: string, command?: Request['type']): SenderRole {
-  if (sender.id !== extensionId || !sender.url) throw new Error('Message sender is not authorised.');
-  let url: URL; try { url = new URL(sender.url); } catch { throw new Error('Message sender is not authorised.'); }
+function resolveSender(sender: chrome.runtime.MessageSender, extensionId: string, command?: Request['type']): (ContentSender & { url: URL }) | ExtensionPageSender {
+  if (sender.id !== extensionId || !sender.url || !URL.canParse(sender.url)) throw new Error('Message sender is not authorised.');
+  const url = new URL(sender.url);
   if (url.protocol === 'chrome-extension:' && url.hostname === extensionId) {
-    const roles: Record<string, SenderRole> = { '/popup.html': 'popup', '/options.html': 'options', '/correction.html': 'correction', '/titles.html': 'titles' };
-    const role = roles[url.pathname]; if (role && !sender.tab?.incognito) return role;
+    const roles: Record<string, ExtensionPageSender['role']> = { '/popup.html': 'popup', '/options.html': 'options', '/correction.html': 'correction', '/titles.html': 'titles' };
+    const role = roles[url.pathname]; if (role && !sender.tab?.incognito) return { role };
   }
   const platformId = contentPlatform(url);
-  if (platformId && sender.frameId === 0 && sender.tab?.id !== undefined && sender.documentId && !sender.tab.incognito) {
-    const browsing = browseSurfaces[platformId](url);
-    if (browsing || command === 'RELEASE_DEMAND' || command === 'GET_PUBLIC_STATUS') return 'content';
-  }
-  throw new Error('Message sender is not authorised.');
+  if (!platformId || sender.frameId !== 0 || sender.tab?.id === undefined || !sender.documentId ||
+      sender.tab.incognito || (sender.documentLifecycle !== undefined && sender.documentLifecycle !== 'active'))
+    throw new Error('Message sender is not authorised.');
+
+  // Chrome can retain the content script's starting URL after an in-page navigation.
+  const tabUrl = sender.tab.url ?? sender.url;
+  if (!URL.canParse(tabUrl)) throw new Error('Message sender is not authorised.');
+  const currentUrl = new URL(tabUrl);
+  if (currentUrl.origin !== url.origin || contentPlatform(currentUrl) !== platformId ||
+      (!browseSurfaces[platformId](currentUrl) && command !== 'RELEASE_DEMAND' && command !== 'GET_PUBLIC_STATUS'))
+    throw new Error('Message sender is not authorised.');
+  return { role: 'content', platformId, url: currentUrl };
+}
+
+export function authoriseSender(sender: chrome.runtime.MessageSender, extensionId: string, command?: Request['type']): SenderRole {
+  return resolveSender(sender, extensionId, command).role;
 }
 
 export function authoriseRequest(sender: chrome.runtime.MessageSender, extensionId: string, request: Request): AuthorisedRequest {
-  const role = authoriseSender(sender, extensionId, request.type);
+  const authority = resolveSender(sender, extensionId, request.type);
+  const { role } = authority;
   authoriseCommand(role, request.type);
-  if (role !== 'content') return { role };
+  if (authority.role !== 'content') return authority;
 
-  const url = new URL(sender.url!);
-  const platformId = contentPlatform(url)!;
+  const { url, platformId } = authority;
   if (platformId !== 'hotstar' && (request.type === 'GET_HOTSTAR_POSTERS' || request.type === 'SAVE_HOTSTAR_POSTERS' ||
     request.type === 'LOOKUP_HOTSTAR_POSTER_RATING' || request.type === 'RELEASE_DEMAND' && request.posterKey !== undefined))
     throw new Error('This page cannot access Hotstar poster evidence.');
