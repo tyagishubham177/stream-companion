@@ -1,5 +1,41 @@
 # Stream Companion v1 verification
 
+## Hotstar first-view coverage (0.6.3)
+
+The previous matcher skipped short titles before sending a request. It also stopped when a search returned over 20 entries, and compared its filtered candidate count with the raw page size. The updated matcher searches titles containing letters, validates up to four pages using raw entries, and stops early when it sees two exact title-and-type matches. It retries old negative results and reuses valid positive associations. A blank can still mean a genuine collision, a search over the new bound, no exact result, no IMDb rating, or a provider delay.
+
+All 649 unit tests and 35 browser scenarios passed. The Home and TV browser fixtures use unseen posters and mocked provider data. They assert that the extension makes a new detail request and labels it `fresh`, including for a short TV title found on page three. Home reload is checked separately as `cache`. In a live test, count a `fresh` badge only when its fetch timestamp falls inside the no-hover sample window. The popup summarizes visible unlinked posters by outcome without including confirmed Hotstar ratings in the fresh count.
+
+## Hotstar unlinked posters (0.6.2)
+
+On the installed 0.6.1 build, the live Explore Peacock Home row showed Suits, Fast X, The Fall Guy, and Fifty Shades of Grey after their lookups settled. Obsession, Oppenheimer, Michael, and Five Nights at Freddy's stayed blank. Those collapsed posters exposed a scoped title label, explicit movie/show type, and public artwork, without a whole-work link or release year. The old adapter did not start a rating lookup for them.
+
+0.6.2 can request a provisional rating after an eligible poster stays in view. It requires an exact title and type, a complete bounded candidate set, one IMDb ID, and agreement from that IMDb detail response. The outlined star distinguishes this result from a rating attached to a verified Hotstar work. The provisional path cannot create watch marks or title corrections, and an observed Hotstar link takes precedence. It uses the existing OMDb request budget and separate expiring lookup evidence, with no new permissions.
+
+Typecheck, build, 642 unit tests and all 34 browser scenarios passed. The real MV3 fixture with synthetic provider data verified that an unseen Home poster and its duplicate get a rating before hover with one search and one detail call; a same-title remake pair stays blank; the cache survives a reload; and recycled artwork drops the old badge.
+
+An installed 0.6.2 check distinguished fresh requests from earlier hover results. On Movies, the initial sample at 20:43:54 IST showed Disclosure Day with a name, type and artwork but no link or badge. With no expanded preview, it gained `☆ IMDb 6.4`; the extension panel reported `Possible IMDb match by title and type` and a fetch at 20:43:55. Too Big to Fail later showed `☆ IMDb 7.2` fetched at 20:44:13 during the same check. Seven of twelve ordinary posters in the later viewport still had no rating. A separate TV sample settled at six numeric ratings out of eight cards, but that count mixes fresh and cached results and does not establish a cold hit rate. No browser caches or marks were cleared for this audit.
+
+## JioHotstar and primary feature switches (0.6.0–0.6.1)
+
+Disposable-profile Hotstar MV3 cases cover independent Settings and popup switches, marks without a key, Save and Undo, canonical library links, same-number title isolation across platforms, cached detail ratings and playback teardown. They also cover the series ID on Continue Watching and explicit native IMDb scores without provider calls. The isolated settings smoke check included a 320px viewport. The ZIP contains 18 files, `storage` as the only ordinary permission, and the JioHotstar India content-script scope.
+
+Before implementation, live JioHotstar DOM inspection established the shapes for featured titles, search cards, Continue Watching, expanded previews and detail heroes. Search and preview links exposed whole-work IDs. Some collapsed Home posters exposed only a name and artwork. Public detail metadata supplied bound film year and cast. The first installed 0.6.0 smoke check confirmed numeric ratings on Home and Search and exposed further coverage gaps.
+
+The first follow-up sampled Home, TV, Movies and the `crime`, `The Office` and `Hindi thriller` searches. The TV route was missing; a `crime` snapshot showed three numeric film ratings and eleven unresolved series among fourteen visible badges. After reloading the route fix, the TV hero rendered a badge, but all eight collapsed posters in its first row were blank before hover. The Home hero for Obsession had a native IMDb 7.8 in a visually rendered metadata group whose accessibility label repeated the score. Search identified The Office as a Hotstar series with nine seasons and a displayed year of 2013, but the extension reported ambiguous.
+
+0.6.1 persists an exact artwork, title and type association only after a same-row preview confirms the whole-work link. Eleven public Home/TV associations are built in, with no bundled ratings; fixture checks cover first sight, reload, cross-route reuse, and rejection of different artwork with the same title. An unfamiliar unlinked poster needs a first preview. A title with a complete run, at least three confirmed seasons and a matching final year can trigger a narrowed OMDb search using the candidate's actual start year. The complete narrowed result must confirm the same exact candidate and the detail must confirm its season count. The resolver version advances to retry cached misses.
+
+Typecheck, build, all 627 unit tests and the full 33-scenario browser suite passed for 0.6.1. The five Hotstar cases use the built extension in a disposable Chrome profile with synthetic provider responses.
+
+After the extension was reloaded with the fix, the live Home sample showed Singapore Saloon 6.0, Monster Island 2.8, and Saawariya 5.2 before hover (three numeric ratings out of eight ordinary visible posters). The TV sample showed Modern Family 8.5 before hover (one out of eight); The Gilded Age and MobLand had badges but no automatic match. Search showed The Office 9.0 via OMDb; the Home hero displayed Obsession 7.8 with JioHotstar attribution. This was the same behavior build before the package version was raised to 0.6.1. The samples do not establish catalogue-wide coverage.
+
+The canonical detail pages displayed native Hotstar IMDb scores for The Gilded Age (8.1) and MobLand (8.3). Those scores are visible on the detail pages, but the current build does not obtain them in the background for the TV cards.
+
+The provider uses [Wikidata's JioHotstar ID property](https://www.wikidata.org/wiki/Property:P11049) in a separate batch namespace with shared transport limits. Hotstar film and series fallback tests verify exact film year/type matching and three-actor corroboration, and reject conflicting cast. The fixture suite does not establish live rating coverage across the JioHotstar catalogue.
+
+## Earlier verification (0.5.0 and below)
+
 Verified on 5 November 2026 with Node.js 24.14.0, Windows PowerShell, TypeScript 5.9 and Playwright Chromium 156.0.8078.4. Current built extension version: 0.5.0. Version 0.5.0 verification uses disposable synthetic MV3/browser profiles; installed live Netflix evidence is labelled separately below. Live 0.3.0 film fallback and 12-query baseline audit are verified below; installed edition/credit fallback has passed the live repeat. Earlier installed 0.2/0.2.2 evidence remains labelled below.
 
 ## Results

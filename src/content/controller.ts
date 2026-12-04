@@ -1,12 +1,14 @@
 import { ExtensionContextInvalidatedError, extensionContextAlive, rpc } from '../shared/client';
 import { observationFingerprint } from '../shared/identity';
-import { titleKey, type Broadcast, type LookupResult, type LookupState, type PageStats, type PlatformTitleRef, type PublicStatus, type TitleObservation } from '../shared/contracts';
+import { titleKey, type Broadcast, type LookupResult, type PageStats, type PlatformTitleRef, type PublicStatus, type TitleObservation } from '../shared/contracts';
+import type { BadgeState } from '../features/ratings/presentation';
 import { adapterFor } from '../platforms/registry';
 import type { StreamingPlatformAdapter } from '../platforms/contracts';
 import { Overlay, type BadgeMount } from './overlay';
 import { automaticRetryDelay, canResumeOnDemand } from '../features/ratings/recovery';
 import { DAY_MS, ratingCacheState } from '../shared/freshness';
 import { showReconnectNotice } from './reconnect';
+import { PosterRatings } from './poster-ratings';
 
 interface TileState {
   tile: HTMLElement;
@@ -17,7 +19,7 @@ interface TileState {
   button: HTMLButtonElement;
   mount: BadgeMount;
   visible: boolean;
-  state: LookupState | null;
+  state: BadgeState | null;
   requested: boolean;
   retries: number;
   checkedAt?: number;
@@ -28,6 +30,7 @@ export class ContentController {
   private status: PublicStatus | null = null;
   private adapter: StreamingPlatformAdapter | undefined;
   private overlay: Overlay | null = null;
+  private posterRatings?: PosterRatings;
   private tiles = new Map<HTMLElement, TileState>();
   private enrichment = new Map<string, TitleObservation>();
   private knownObservations = new Map<string, TitleObservation>();
@@ -50,6 +53,9 @@ export class ContentController {
   private readonly reposition = (): void => {
     if (!this.frame) this.frame = requestAnimationFrame(() => { this.frame = 0; this.position(); });
   };
+  private readonly artworkLoaded = (event: Event): void => {
+    if (event.target instanceof HTMLImageElement) this.scheduleScan();
+  };
   private readonly scroll = (event: Event): void => {
     // Cards scroll natively. Dismiss details without moving focus or measuring cards.
     if (!this.overlay || !event.composedPath().includes(this.overlay.host)) this.overlay?.close(false);
@@ -70,6 +76,7 @@ export class ContentController {
     if ('type' in message && message.type === 'SC_GET_PAGE_STATS') { respond(this.stats()); return false; }
     if ('type' in message && message.type === 'SC_INVALIDATE') {
       const update = message as Extract<Broadcast, { type: 'SC_INVALIDATE' }>;
+      if (!update.ref) this.posterRatings?.invalidate();
       for (const tile of this.tiles.values()) {
         if (!update.ref || titleKey(tile.observation.ref) === titleKey(update.ref)) {
           if (update.revision !== undefined) tile.revision = Math.max(tile.revision, update.revision);
@@ -102,6 +109,7 @@ export class ContentController {
       const previous = this.status;
       this.status = status;
       if (previous && (previous.keyConfigured !== status.keyConfigured || previous.settings.cacheOnly !== status.settings.cacheOnly)) {
+        this.posterRatings?.invalidate();
         for (const tile of this.tiles.values()) this.invalidateTile(tile);
       } else if (previous?.provider.kind !== 'ready' && status.provider.kind === 'ready') {
         for (const tile of this.tiles.values()) if (tile.state?.kind === 'deferred') this.invalidateTile(tile);
@@ -150,7 +158,7 @@ export class ContentController {
     this.intersection = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const state = this.tiles.get(entry.target as HTMLElement);
-        if (!state) continue;
+        if (!state) { this.posterRatings?.visibility(entry); continue; }
         const wasVisible = state.visible;
         state.visible = entry.isIntersecting && entry.intersectionRatio > 0;
         if (state.visible) {
@@ -164,6 +172,9 @@ export class ContentController {
       }
       this.reposition();
     }, { threshold: [0, 0.1] });
+    if (this.adapter?.observePoster)
+      this.posterRatings = new PosterRatings(this.adapter, this.overlay, this.intersection, this.reposition, () => this.disconnect());
+    if (this.posterRatings) document.addEventListener('load', this.artworkLoaded, true);
     this.mutation = new MutationObserver(records => {
       let changed = false;
       for (const record of records) {
@@ -175,6 +186,7 @@ export class ContentController {
           if (owner instanceof HTMLElement) {
             const state = this.tiles.get(owner);
             if (state) { this.syncIdentity(state); break; }
+            if (record.attributeName !== 'style' && record.attributeName !== 'class' && this.posterRatings?.check(owner)) break;
           }
           owner = owner.parentElement;
         }
@@ -189,12 +201,13 @@ export class ContentController {
     });
     this.mutation.observe(document.documentElement, {
       subtree: true, childList: true, attributes: true, characterData: true,
-      attributeFilter: ['href', 'aria-label', 'aria-hidden', 'hidden', 'class', 'style', 'data-uia', 'alt'],
+      attributeFilter: ['href', 'aria-label', 'aria-hidden', 'hidden', 'class', 'style', 'data-uia', 'data-testid', 'alt',
+        ...(this.adapter?.id === 'hotstar' ? ['src', 'srcset'] : [])],
     });
     this.scan();
   }
 
-  private scheduleScan(): void {
+  scheduleScan(): void {
     if (!this.overlay || this.scanTimer) return;
     this.scanTimer = setTimeout(() => { this.scanTimer = undefined; this.scan(); }, 100);
   }
@@ -213,6 +226,7 @@ export class ContentController {
       if (!state.tile.isConnected || this.adapter.badgeContainer(state.tile) !== state.mount.container || !state.mount.host.isConnected || !this.syncIdentity(state)) this.removeTile(state);
     }
     const candidates = Array.from(this.adapter.findTiles(document));
+    this.posterRatings?.scan(document);
     const observations = candidates.flatMap(tile => { const o = this.adapter?.observeTitle(tile); return o ? [o] : []; });
     for (const observation of observations) {
       const key = titleKey(observation.ref);
@@ -237,11 +251,12 @@ export class ContentController {
         const state = this.tiles.get(tile); if (state) this.open(state);
       });
       const fingerprint = observationFingerprint(observation);
-      const shared = [...this.tiles.values()].find(other => other.fingerprint === fingerprint &&
-        (other.state?.kind === 'rated' || other.state?.kind === 'unrated') && ratingCacheState(other.state.record) === 'fresh');
+      const initial = this.initialState(tile);
+      const shared = initial?.kind !== 'hotstar_score' ? [...this.tiles.values()].find(other => other.fingerprint === fingerprint &&
+        (other.state?.kind === 'rated' || other.state?.kind === 'unrated') && ratingCacheState(other.state.record) === 'fresh') : undefined;
       const state: TileState = { tile, button: mount.button, mount, observation, fingerprint, generation: 0,
-        revision: shared?.revision ?? 0, visible: false, state: shared?.state ?? this.initialState(),
-        requested: !!shared, retries: 0, checkedAt: shared?.checkedAt };
+        revision: shared?.revision ?? 0, visible: false, state: shared?.state ?? initial,
+        requested: !!shared || initial?.kind === 'hotstar_score', retries: 0, checkedAt: shared?.checkedAt };
       this.overlay.updateBadge(state.button, observation, state.state);
       this.tiles.set(tile, state); this.intersection?.observe(tile);
     }
@@ -255,23 +270,28 @@ export class ContentController {
       return false;
     }
     const fingerprint = observationFingerprint(current);
+    const initial = this.initialState(state.tile);
+    const sourceScore = initial?.kind === 'hotstar_score' ? initial.score : undefined;
+    const previousScore = state.state?.kind === 'hotstar_score' ? state.state.score : undefined;
     if (fingerprint !== state.fingerprint) {
       const previousRef = state.observation.ref;
       state.observation = current; state.fingerprint = fingerprint; state.revision = 0;
       if (titleKey(previousRef) !== titleKey(current.ref)) this.releaseTitle(previousRef);
-      this.invalidateTile(state);
-    }
+      this.invalidateTile(state, initial);
+    } else if (sourceScore !== previousScore) this.invalidateTile(state, initial);
     return true;
   }
 
-  private invalidateTile(state: TileState): void {
-    state.generation++; state.state = this.initialState(); state.requested = false; state.retries = 0;
+  private invalidateTile(state: TileState, initial = this.initialState(state.tile)): void {
+    state.generation++; state.state = initial; state.requested = initial?.kind === 'hotstar_score'; state.retries = 0;
     clearTimeout(state.timer); state.timer = undefined; this.overlay?.closeFor(state.button);
     this.overlay?.updateBadge(state.button, state.observation, state.state);
     if (state.visible) this.queueLookup(state);
   }
 
-  private initialState(): LookupState | null {
+  private initialState(tile: HTMLElement): BadgeState | null {
+    const score = this.adapter?.visibleImdb?.(tile);
+    if (score !== undefined) return { kind: 'hotstar_score', score };
     return this.status?.keyConfigured === false ? { kind: 'setup_required' } : null;
   }
 
@@ -350,7 +370,7 @@ export class ContentController {
   }
 
   private async lookup(state: TileState, refresh = false): Promise<void> {
-    if (!this.overlay || !this.syncIdentity(state) || document.hidden || !this.status?.settings.enabled) return;
+    if (!this.overlay || !this.syncIdentity(state) || state.state?.kind === 'hotstar_score' || document.hidden || !this.status?.settings.enabled) return;
     const generation = state.generation;
     const fingerprint = state.fingerprint;
     const revision = state.revision;
@@ -409,6 +429,7 @@ export class ContentController {
       this.renewDemand(state);
       if (!state.requested) this.queueLookup(state);
     }
+    if (this.status) this.posterRatings?.position(this.status.settings);
     this.overlay.positionPanel();
   }
 
@@ -425,6 +446,8 @@ export class ContentController {
     this.epoch++; clearTimeout(this.scanTimer); this.scanTimer = undefined;
     if (document.hidden) { this.statusRequest++; clearTimeout(this.statusTimer); this.statusTimer = undefined; }
     this.mutation?.disconnect(); this.mutation = null;
+    document.removeEventListener('load', this.artworkLoaded, true);
+    this.posterRatings?.dispose(); this.posterRatings = undefined;
     this.intersection?.disconnect(); this.intersection = null;
     for (const tile of this.tiles.values()) this.removeTile(tile);
     this.overlay?.dispose(); this.overlay = null;
@@ -433,10 +456,12 @@ export class ContentController {
   private stats(): PageStats {
     const all = [...this.tiles.values()];
     return {
-      platformId: this.adapter?.id ?? 'netflix', supported: !!this.adapter && all.length > 0,
-      tiles: all.length, rated: all.filter(t => t.state?.kind === 'rated').length,
+      platformId: this.adapter?.id ?? (location.hostname === 'www.hotstar.com' ? 'hotstar' : 'netflix'), supported: !!this.adapter,
+      tiles: all.length + (this.posterRatings?.size ?? 0),
+      rated: all.filter(t => t.state?.kind === 'rated' || t.state?.kind === 'hotstar_score').length + (this.posterRatings?.rated ?? 0),
       unresolved: all.filter(t => t.state?.kind === 'needs_match').length,
       cached: all.filter(t => t.state?.kind === 'rated' && t.state.stale).length,
+      ...(this.posterRatings ? { posterLookups: this.posterRatings.lookupCounts } : {}),
     };
   }
 

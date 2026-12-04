@@ -1,6 +1,30 @@
 # Changelog
 
-Versions below are matched to their committed extension manifests. Historical tags preserve those snapshots; the latest packaged release is v0.5.0.
+Versions below are matched to their extension manifests. Historical tags preserve those snapshots.
+
+## 0.6.3 — More Hotstar ratings on first view
+
+- Search short poster titles and check up to four result pages for a unique exact match. Stop early when two works share the same title and type.
+- Report fresh lookups, cache hits and unresolved results for visible unlinked posters in the popup.
+
+## 0.6.2 — Hotstar poster coverage
+
+- Look up visible Hotstar posters that expose a title and type but no title link, without requiring hover or playback. An outlined star identifies a possible IMDb title match; ambiguous searches stay blank.
+- Cache and deduplicate those lookups separately from confirmed Hotstar identities. Keep watch marks and saved corrections tied to a verified title link.
+
+## 0.6.1 — Hotstar ratings before hover
+
+- Remember confirmed poster identities across Home, TV and reloads. Include a small set of verified public posters that can be rated before a first hover.
+- Use Hotstar’s visible featured IMDb score when the accessible metadata repeats it.
+- Retry incomplete searches for completed series using the corroborated IMDb start year, and require an exact season count before accepting a rating.
+
+## 0.6.0 — JioHotstar and simpler feature controls
+
+- Put independent IMDb ratings and Mark as watched switches in the popup and at the top of Settings.
+- Bring ratings, watched/plan marks and Undo to supported JioHotstar India cards, expanded previews and title details.
+- Use JioHotstar IDs from Wikidata, reliable film release years and public title-page credits to resolve ratings. Keep series identity separate from episode links and season years.
+- Support the TV catalogue, use Hotstar’s displayed IMDb scores, and corroborate series through a verified year and season count. Retain controls on posters whose own expanded preview establishes their identity.
+- Keep marks and corrections separate by platform, with canonical title links in Your titles.
 
 ## 0.5.0 — Your marks, modular controls and catalogue coverage
 
